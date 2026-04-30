@@ -5,6 +5,25 @@ builder.Services.AddCors();
 
 var app = builder.Build();
 app.UseCors(policy => policy.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader());
+app.MapGet("/api/companies/search", (string q) =>
+{
+    // Mock database of corporate accounts
+    var allCompanies = new[] {
+        new { id = 101, name = "Acme Corp" },
+        new { id = 102, name = "Global Tech" },
+        new { id = 103, name = "Stark Industries" },
+        new { id = 104, name = "Wayne Enterprises" },
+        new { id = 105, name = "Eclatos" }
+    };
+
+    if (string.IsNullOrWhiteSpace(q)) return Results.Ok(allCompanies);
+
+    var filtered = allCompanies
+        .Where(c => c.name.Contains(q, StringComparison.OrdinalIgnoreCase))
+        .ToList();
+
+    return Results.Ok(filtered);
+});
 
 app.MapGet("/api/hotel/rooms/101", () =>
 {
@@ -19,41 +38,57 @@ app.MapGet("/api/hotel/rooms/101", () =>
         {
             roomNumber = "101",
             status = "Dirty",
-
-            // Root level actions
+            isClean = false, // Testing boolean formatting
+            roomFeatures = new[] { "Ocean View", "Mini Bar", "Balcony" }, // Testing standard Array dump
             uiActions = new
             {
                 markClean = new { label = "Mark as Clean", method = "PATCH", href = "/api/hotel/rooms/101/status" }
             },
 
-            // Nested Section 1 (Guest Microservice)
             guestDetails = new
             {
                 guestName = "Jane Doe",
                 loyaltyTier = "Platinum",
-                checkInDate = "2026-04-29T14:00:00Z",
+                corporateAccountId = (int?)null, // Currently no corporate account
                 uiActions = new
                 {
-
-                    notify = new { label = "Send Notification", method = "POST", href = "/api/guests/998/notify" },
-                    edit = new { label = "Edit Guest", method = "PATCH", href = "/api/guests/998/edit" },
+                    edit = new
+                    {
+                        label = "Edit Guest",
+                        method = "PATCH",
+                        href = "/api/guests/998/edit",
+                        payloadSchema = new
+                        {
+                            guestName = "string",
+                            loyaltyTier = new { type = "string", @enum = new[] { "Standard", "Gold", "Platinum", "Diamond" } },
+                            corporateAccountId = "number" // The API just asks for a number. The View Schema will turn it into an LOV.
+                        }
+                    }
                 }
             },
 
-            // Nested Section 2 (Billing Microservice)
             billingInfo = new
             {
                 currentBalance = 450.00,
                 currency = "USD",
-                uiActions = new
+                uiActions = new { pay = new { label = "Process Payment", method = "POST", href = "/api/billing/pay" } }
+            },
+
+            // Testing Level-3 Deep Nesting
+            maintenanceLog = new
+            {
+                lastInspected = "2026-04-28",
+                passedInspection = true,
+                inspectorDetails = new
                 {
-                    copy = new { label = "Copy Invoice Link", method = "GET", href = "/api/billing/invoice/copy" },
-                    pay = new { label = "Process Payment", method = "POST", href = "/api/billing/pay" },
-                    edit = new { label = "Edit Guest", method = "PATCH", href = "/api/guests/998/edit" }
+                    inspectorName = "Bob Builder",
+                    inspectorId = "EMP-98234" // Will be hidden by Tier 1 override
                 }
             }
         }
     });
 });
+
+
 
 app.Run();
