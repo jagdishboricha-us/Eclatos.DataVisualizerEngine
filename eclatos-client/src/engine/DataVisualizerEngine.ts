@@ -1,13 +1,29 @@
-import type { ApiEnvelope, UiAction, ViewSchema, ViewRule } from '../types/sdui.types';
+import type { ApiEnvelope, UiAction, ViewSchema, ViewRule, IWidgetRenderer, FieldSchema } from '../types/sdui.types';
+import { CurrencyWidget, AlertCurrencyWidget, ToggleSwitchWidget, DateTimeWidget, DefaultPrimitiveWidget } from './CoreWidgets';
+import { ModalManager } from './ModalManager';
 
 export class DataVisualizerEngine {
     private container: HTMLElement;
     private schema: ViewSchema | null = null;
+    private widgetRegistry: Map<string, IWidgetRenderer> = new Map();
+    private modalManager: ModalManager;
 
     constructor(containerId: string) {
         const el = document.getElementById(containerId);
         if (!el) throw new Error(`DVE Error: Container #${containerId} not found`);
         this.container = el;
+
+        // Register core widgets on boot
+        this.registerWidget('CurrencyText', new CurrencyWidget());
+        this.registerWidget('AlertCurrencyText', new AlertCurrencyWidget());
+        this.registerWidget('ToggleSwitch', new ToggleSwitchWidget());
+        this.registerWidget('DateTimeText', new DateTimeWidget());
+        this.registerWidget('DefaultPrimitive', new DefaultPrimitiveWidget());
+        this.modalManager = new ModalManager();
+    }
+
+    public registerWidget(name: string, renderer: IWidgetRenderer) {
+        this.widgetRegistry.set(name, renderer);
     }
 
     // Now accepts both the data envelope AND the View Schema
@@ -36,9 +52,8 @@ export class DataVisualizerEngine {
         heading.innerText = this.formatLabel(title);
         header.appendChild(heading);
 
-        // --- (Around line 39) ---
         if (obj.uiActions) {
-            header.appendChild(this.renderActionBar(obj.uiActions, obj, currentPath)); // Pass obj here!
+            header.appendChild(this.renderActionBar(obj.uiActions, obj, currentPath)); 
         }
 
         section.appendChild(header);
@@ -85,107 +100,41 @@ export class DataVisualizerEngine {
     }
 
     private renderWidget(path: string, key: string, value: any): HTMLElement {
-        // 1. Resolve the UI rules for this property
         const rule = this.resolveRule(path, key);
 
-        // 2. If the schema explicitly says to hide it, return an empty div
         if (rule.widget === 'Hidden') {
             const hiddenObj = document.createElement('div');
             hiddenObj.style.display = 'none';
             return hiddenObj;
         }
 
-        // 3. Build the container
         const row = document.createElement('div');
         row.className = 'dve-row';
 
         const label = document.createElement('strong');
-        // Use the Schema's custom label if provided, otherwise format the key
         label.innerText = (rule.label || this.formatLabel(key)) + ': ';
         row.appendChild(label);
 
-        // 4. Widget Rendering Factory (Expandable later)
         const valContainer = document.createElement('span');
 
-        if (rule.widget === 'CurrencyText' && typeof value === 'number') {
-            // Apply Global Currency formatting
-            const currency = rule.config?.currency || 'USD';
-            valContainer.innerText = new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(value);
-        }
-        else if (rule.widget === 'AlertCurrencyText' && typeof value === 'number') {
-            // Apply Context-Specific Alert formatting
-            const currency = rule.config?.currency || 'USD';
-            valContainer.innerText = new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(value);
-            if (value >= (rule.config?.threshold || 0)) {
-                valContainer.style.color = rule.config?.alertColor || 'red';
-                valContainer.style.fontWeight = 'bold';
-            }
-        }
-        else if (rule.widget === 'ToggleSwitch' && typeof value === 'boolean') {
-            // Mocking a toggle switch text representation for now
-            const tLabel = rule.config?.trueLabel || 'Yes';
-            const fLabel = rule.config?.falseLabel || 'No';
-            valContainer.innerText = value ? `🟢 ${tLabel}` : `🔴 ${fLabel}`;
-        }
-        else if (rule.widget === 'DateTimeText' && typeof value === 'string') {
-            // New Explicit Date Formatter
-            const dateObj = new Date(value);
-            if (!isNaN(dateObj.getTime())) {
-                const locale = rule.config?.locale || undefined; // undefined defaults to browser locale
-                valContainer.innerText = new Intl.DateTimeFormat(locale, {
-                    dateStyle: rule.config?.dateStyle || 'medium',
-                    timeStyle: rule.config?.timeStyle || 'short'
-                }).format(dateObj);
-            } else {
-                valContainer.innerText = 'Invalid Date';
-            }
-        }
-        // --- INTELLIGENT PRIMITIVE FALLBACK (Tier 3) ---
-        else {
-            // Check if a raw string happens to be an ISO 8601 Date
-            const isoDateRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/;
-            // Also check for simple YYYY-MM-DD
-            const simpleDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+        // --- NEW: THE OCP-COMPLIANT RENDER DISPATCHER ---
+        // 1. Determine which widget to use
+        const widgetName = rule.widget || 'DefaultPrimitive';
+        const renderer = this.widgetRegistry.get(widgetName) || this.widgetRegistry.get('DefaultPrimitive')!;
 
-            if (typeof value === 'string' && (isoDateRegex.test(value) || simpleDateRegex.test(value))) {
-                const dateObj = new Date(value);
-                if (!isNaN(dateObj.getTime())) {
-                    // Automatically format it using the user's browser locale default
-                    valContainer.innerText = new Intl.DateTimeFormat().format(dateObj);
-                } else {
-                    valContainer.innerText = value;
-                }
-            }
-            // NEW: Array Detection
-            else if (Array.isArray(value)) {
-                // Check if the first item is a primitive (string/number/boolean)
-                if (value.length > 0 && typeof value[0] !== 'object') {
-                    const tagContainer = document.createElement('div');
-                    tagContainer.className = 'dve-tag-list';
+        // 2. Ask the widget to render the value
+        const renderedOutput = renderer.render(value, rule, key);
 
-                    value.forEach(item => {
-                        const tag = document.createElement('span');
-                        tag.className = 'dve-tag';
-                        tag.innerText = String(item);
-                        tagContainer.appendChild(tag);
-                    });
-
-                    valContainer.appendChild(tagContainer);
-                } else {
-                    // Placeholder for when we build the Array of Objects (Data Table) logic
-                    valContainer.innerText = `[Array of ${value.length} Objects]`;
-                }
-            } else {
-                // Absolute fallback: Just dump the string/number
-                valContainer.innerText = String(value);
-            }
+        // 3. Mount the output safely
+        if (typeof renderedOutput === 'string') {
+            valContainer.innerText = renderedOutput;
+        } else {
+            valContainer.appendChild(renderedOutput);
         }
 
         row.appendChild(valContainer);
         return row;
     }
-
-    // --- Replace renderActionBar and add the new Modal methods below ---
 
     private renderActionBar(actions: Record<string, UiAction>, contextData: any, currentPath: string): HTMLElement {
         const actionBar = document.createElement('div');
@@ -194,15 +143,14 @@ export class DataVisualizerEngine {
             const btn = document.createElement('button');
             btn.className = 'dve-icon-btn';
             btn.title = action.label;
-            btn.innerText = this.getEmojiForAction(key);
+            btn.innerHTML = this.resolveIcon(key, action);
 
             btn.onclick = (e) => {
                 e.stopPropagation();
-                // If it's an action requiring input (has a schema), open the Modal form
                 if (action.payloadSchema) {
-                    this.openActionModal(action, contextData, currentPath);
+                    // THE HANDOFF! We pass the resolveRule function so the manager can check overrides
+                    this.modalManager.open(action, contextData, currentPath, this.resolveRule.bind(this));
                 } else {
-                    // Quick actions (like delete or simple toggles) execute immediately
                     alert(`Executing quick action: ${action.method} to ${action.href}`);
                 }
             };
@@ -231,16 +179,27 @@ export class DataVisualizerEngine {
         header.appendChild(closeBtn);
 
         // 4. Body (Dynamic Form Generation)
-        const body = document.createElement('div');
-        body.className = 'dve-modal-body';
-        const formValues: Record<string, any> = {}; // Store user inputs here
+        const form = document.createElement('form');
+        form.className = 'dve-modal-body';
+        const formValues: Record<string, any> = {};
+
+        form.onsubmit = (e) => {
+            e.preventDefault(); // Stop page reload!
+
+            // If the code reaches here, the browser has already verified all validation passes!
+            console.log(`Executing ${action.method} to ${action.href}`, formValues);
+            alert(`Validation Passed! Saving: \n${JSON.stringify(formValues, null, 2)}`);
+            document.body.removeChild(overlay);
+        };
+
+
 
         if (action.payloadSchema) {
-            for (const [fieldKey, fieldSchema] of Object.entries(action.payloadSchema)) {
+            for (const [fieldKey, rawSchema] of Object.entries(action.payloadSchema)) {
+                
                 const formGroup = document.createElement('div');
                 formGroup.className = 'dve-form-group';
 
-                // Calculate the exact path of this field (e.g., guestDetails.corporateAccountId)
                 const fieldPath = currentPath ? `${currentPath}.${fieldKey}` : fieldKey;
                 const rule = this.resolveRule(fieldPath, fieldKey);
 
@@ -248,6 +207,26 @@ export class DataVisualizerEngine {
                 label.innerText = rule.label || this.formatLabel(fieldKey);
                 formGroup.appendChild(label);
 
+                // Normalize shorthand strings (e.g., "string") into objects for easier parsing
+                const fieldSchema: FieldSchema = typeof rawSchema === 'string'
+                    ? { type: rawSchema }
+                    : rawSchema as FieldSchema;
+
+                // A helper function to apply native HTML5 validation attributes
+                const applyValidation = (el: HTMLInputElement | HTMLSelectElement) => {
+                    if (fieldSchema.required) {
+                        el.required = true;
+                        label.innerText += ' *'; // Visually indicate required
+                        label.style.color = '#b91c1c'; // Dark red
+                    }
+                    if (el instanceof HTMLInputElement) {
+                        if (fieldSchema.minLength !== undefined) el.minLength = fieldSchema.minLength;
+                        if (fieldSchema.maxLength !== undefined) el.maxLength = fieldSchema.maxLength;
+                        if (fieldSchema.minimum !== undefined) el.min = String(fieldSchema.minimum);
+                        if (fieldSchema.maximum !== undefined) el.max = String(fieldSchema.maximum);
+                        if (fieldSchema.pattern) el.pattern = fieldSchema.pattern;
+                    }
+                };
                 // --- NEW: ASYNC LOOKUP (LOV) ---
                 if (rule.widget === 'AsyncLookup') {
                     const lookupContainer = document.createElement('div');
@@ -258,6 +237,7 @@ export class DataVisualizerEngine {
                     input.className = 'dve-form-input';
                     input.placeholder = 'Search...';
                     input.autocomplete = 'off';
+                    applyValidation(input);
 
                     const dropdown = document.createElement('ul');
                     dropdown.className = 'dve-autocomplete-list';
@@ -268,7 +248,7 @@ export class DataVisualizerEngine {
 
                     let timeoutId: number;
                     const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
-
+                    
                     input.oninput = (e) => {
                         clearTimeout(timeoutId);
                         const val = (e.target as HTMLInputElement).value;
@@ -323,7 +303,7 @@ export class DataVisualizerEngine {
                 }
 
                 // --- NEW: Handle Bounded Options (Enum) ---
-                if (typeof fieldSchema === 'object' && fieldSchema.enum) {
+                else if (fieldSchema.enum) {
 
                     if (fieldSchema.type === 'array') {
                         // MULTI-SELECT: Render as a Checkbox Group
@@ -332,7 +312,7 @@ export class DataVisualizerEngine {
 
                         // Initialize state as an array (fallback to empty array if null)
                         formValues[fieldKey] = Array.isArray(contextData[fieldKey]) ? [...contextData[fieldKey]] : [];
-
+                        
                         fieldSchema.enum.forEach(opt => {
                             const labelEl = document.createElement('label');
                             labelEl.className = 'dve-checkbox-label';
@@ -359,20 +339,34 @@ export class DataVisualizerEngine {
                             groupDiv.appendChild(labelEl);
                         });
                         formGroup.appendChild(groupDiv);
+                        // Note: Native HTML doesn't validate "at least one checkbox" easily,
+                        // so we usually rely on backend validation for array minimums.
 
                     } else {
                         // SINGLE-SELECT: Render as a Dropdown
                         const select = document.createElement('select');
                         select.className = 'dve-form-input';
+                        applyValidation(select); // Apply validation
 
-                        fieldSchema.enum.forEach(opt => {
+                        // Add an empty default option if it's required but currently null
+                        if (fieldSchema.required && !contextData[fieldKey]) {
+                            const defaultOpt = document.createElement('option');
+                            defaultOpt.value = '';
+                            defaultOpt.innerText = '-- Select --';
+                            defaultOpt.disabled = true;
+                            defaultOpt.selected = true;
+                            select.appendChild(defaultOpt);
+                        }
+
+                        fieldSchema.enum.forEach((opt: string | number) => {
                             const optionEl = document.createElement('option');
                             optionEl.value = String(opt);
                             optionEl.innerText = String(opt);
+                            // Pre-select if it matches the current data
                             if (contextData[fieldKey] === opt) optionEl.selected = true;
                             select.appendChild(optionEl);
                         });
-
+                        
                         select.onchange = (e) => formValues[fieldKey] = (e.target as HTMLSelectElement).value;
                         formValues[fieldKey] = select.value;
                         formGroup.appendChild(select);
@@ -382,13 +376,14 @@ export class DataVisualizerEngine {
                 else {
                     const input = document.createElement('input');
                     input.className = 'dve-form-input';
+                    applyValidation(input); // Apply validation
 
-                    if (fieldSchema === 'boolean') {
+                    if (fieldSchema.type === 'boolean') {
                         input.type = 'checkbox';
                         input.checked = contextData[fieldKey] === true;
                         input.onchange = (e) => formValues[fieldKey] = (e.target as HTMLInputElement).checked;
                         formValues[fieldKey] = input.checked;
-                    } else if (fieldSchema === 'number') {
+                    } else if (fieldSchema.type === 'number') {
                         input.type = 'number';
                         input.value = contextData[fieldKey] || '';
                         input.oninput = (e) => formValues[fieldKey] = Number((e.target as HTMLInputElement).value);
@@ -402,7 +397,7 @@ export class DataVisualizerEngine {
                     formGroup.appendChild(input);
                 }
 
-                body.appendChild(formGroup);
+                form.appendChild(formGroup);
             }
         }
 
@@ -411,42 +406,61 @@ export class DataVisualizerEngine {
         footer.className = 'dve-modal-footer';
 
         const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button'; // FIX 1: Explicitly prevent form submission
         cancelBtn.className = 'dve-btn dve-btn-cancel';
         cancelBtn.innerText = 'Cancel';
         cancelBtn.onclick = () => document.body.removeChild(overlay);
 
         const submitBtn = document.createElement('button');
+        submitBtn.type = 'submit'; // FIX 1: This is the magic validation trigger
         submitBtn.className = 'dve-btn dve-btn-submit';
         submitBtn.innerText = 'Save Changes';
-        submitBtn.onclick = () => {
-            // Here is where you will eventually execute the fetch()
-            console.log(`Executing ${action.method} to ${action.href}`, formValues);
-            alert(`Simulated saving: \n${JSON.stringify(formValues, null, 2)}`);
-            document.body.removeChild(overlay);
-        };
+        // FIX 2: REMOVED the onclick handler entirely!
 
         footer.appendChild(cancelBtn);
         footer.appendChild(submitBtn);
 
         // 6. Assemble & Mount
+        form.appendChild(footer); // FIX 3: Append footer TO THE FORM, not the modal
+
         modal.appendChild(header);
-        modal.appendChild(body);
-        modal.appendChild(footer);
+        modal.appendChild(form);
+
         overlay.appendChild(modal);
         document.body.appendChild(overlay);
+
+        
     }
 
-    private getEmojiForAction(actionKey: string): string {
-        const key = actionKey.toLowerCase();
-        if (key.includes('edit')) return '✏️';
-        if (key.includes('save') || key.includes('update')) return '✅';
-        if (key.includes('cancel')) return '❌';
-        if (key.includes('notify') || key.includes('alert')) return '🔔';
-        if (key.includes('copy')) return '📋';
-        if (key.includes('delete') || key.includes('remove')) return '🗑️';
-        if (key.includes('pay')) return '💳';
-        if (key.includes('checkout')) return '🚶';
-        return '⚡';
+    // NEW: 3-Tier Cascading Icon Resolver
+    private resolveIcon(actionKey: string, action: UiAction): string {
+        const renderAsHtml = (icon: string) => {
+            // If it looks like an image/SVG path or an HTML tag (like <svg> or <i class="fa fa-pencil">)
+            if (icon.startsWith('<') || icon.includes('/')) return icon; 
+            return icon; // Otherwise assume it's an emoji/text
+        };
+
+        // Tier 1: API explicitly overrides the icon
+        if (action.icon) return renderAsHtml(action.icon);
+
+        // Tier 2: View Schema globally maps the key
+        if (this.schema?.iconMap && this.schema.iconMap[actionKey]) {
+            return renderAsHtml(this.schema.iconMap[actionKey]);
+        }
+
+        // Tier 3: Engine Fallback Dictionary
+        const fallbackDictionary: Record<string, string> = {
+            edit: '✏️', save: '✅', update: '✅', cancel: '❌', 
+            notify: '🔔', alert: '🔔', copy: '📋', delete: '🗑️', 
+            remove: '🗑️', pay: '💳', checkout: '🚶'
+        };
+
+        const lowerKey = actionKey.toLowerCase();
+        for (const [key, emoji] of Object.entries(fallbackDictionary)) {
+            if (lowerKey.includes(key)) return emoji;
+        }
+
+        return '⚡'; 
     }
 
     private formatLabel(key: string): string {

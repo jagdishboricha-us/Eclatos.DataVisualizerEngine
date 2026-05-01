@@ -1,12 +1,23 @@
 //src/types/sdui.types.ts
+export interface FieldSchema {
+    type: string;
+    enum?: string[] | number[];
+    required?: boolean;
+    minLength?: number;
+    maxLength?: number;
+    minimum?: number;
+    maximum?: number;
+    pattern?: string;
+    errorMessage?: string; // Optional custom message
+}
 
-// Update the UiAction interface
+
 export interface UiAction {
     label: string;
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     href: string;
-    // Upgrade payloadSchema to handle objects with enums
-    payloadSchema?: Record<string, string | { type: string, enum: string[] | number[] }>;
+    icon?: string;
+    payloadSchema?: Record<string, string | FieldSchema>;
 }
 
 export interface Metadata {
@@ -27,6 +38,21 @@ export interface ViewRule {
 
 export interface ViewSchema {
     version: string;
+    iconMap?: Record<string, string>;
     globalProperties: Record<string, ViewRule>;
     pathOverrides: Record<string, ViewRule>;
+}
+
+export interface IWidgetRenderer {
+    render(value: any, rule: ViewRule, key: string): HTMLElement | string;
+}
+
+export interface IInputRenderer {
+    render(
+        fieldKey: string,
+        fieldSchema: FieldSchema,
+        viewRule: ViewRule,
+        initialValue: any,
+        onChange: (newValue: any) => void
+    ): HTMLElement;
 }

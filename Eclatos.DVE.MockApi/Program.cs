@@ -59,9 +59,24 @@ app.MapGet("/api/hotel/rooms/101", () =>
                         href = "/api/guests/998/edit",
                         payloadSchema = new
                         {
-                            guestName = "string",
+                            // Upgraded to a complex object with validation rules
+                            guestName = new
+                            {
+                                type = "string",
+                                required = true,
+                                minLength = 2,
+                                maxLength = 50
+                            },
                             loyaltyTier = new { type = "string", @enum = new[] { "Standard", "Gold", "Platinum", "Diamond" } },
-                            corporateAccountId = "number" // The API just asks for a number. The View Schema will turn it into an LOV.
+                            corporateAccountId = new { type = "number" },
+                            // NEW: Testing number boundaries
+                            guestRating = new
+                            {
+                                type = "number",
+                                minimum = 1,
+                                maximum = 10,
+                                required = true
+                            }
                         }
                     }
                 }
